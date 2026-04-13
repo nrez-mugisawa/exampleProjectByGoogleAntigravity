@@ -1,0 +1,308 @@
+openapi: 3.0.3
+info:
+  title: 独自のJWT認証基盤 API
+  version: 1.0.0
+  description: 自社アプリ専用のJWTベースの認証・認可基盤API
+servers:
+  - url: http://localhost:3000
+    description: 開発環境サーバー
+tags:
+  - name: Auth
+    description: 認証およびトークン制御に関するAPI
+
+paths:
+  /api/auth/register:
+    post:
+      tags:
+        - Auth
+      summary: 新規アカウント登録
+      description: Emailとパスワードを用いて新規ユーザーを作成する。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CredentialsDto'
+      responses:
+        '201':
+          description: 登録成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse_User'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/auth/login:
+    post:
+      tags:
+        - Auth
+      summary: ログイン処理
+      description: クレデンシャル情報を元に認証し、Access TokenとRefresh Tokenを発行する。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CredentialsDto'
+      responses:
+        '200':
+          description: 認証成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse_AuthToken'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /api/auth/logout:
+    post:
+      tags:
+        - Auth
+      summary: ログアウト処理
+      description: バックエンド側(Redis等)で管理しているセッション/リフレッシュトークンを即座に無効化する。
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: ログアウト完了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse_Message'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /api/auth/guest:
+    post:
+      tags:
+        - Auth
+      summary: ゲストトークン発行
+      description: 未ログインのユーザー向けに、GUESTロールを持つ一時的なAccess Tokenを発行する。
+      responses:
+        '201':
+          description: 発行成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse_AuthToken'
+
+  /api/auth/verify:
+    get:
+      tags:
+        - Auth
+      summary: トークン状態の検証
+      description: 送信されたJWTの署名を検証し、現在のRoleや利用可能機能(Features)の一覧を返却する。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 検証成功（トークン有効）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse_Verify'
+        '401':
+          $ref: '#/components/responses/TokenExpiredError'
+
+  /api/auth/refresh:
+    post:
+      tags:
+        - Auth
+      summary: トークン再発行
+      description: 有効なRefresh Tokenを送信して、新しいAccess Tokenを再取得する。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenDto'
+      responses:
+        '201':
+          description: 再発行成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse_AuthToken'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    CredentialsDto:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+          example: user@example.com
+        password:
+          type: string
+          format: password
+          minLength: 8
+          example: My#SecretPassword123
+
+    RefreshTokenDto:
+      type: object
+      required:
+        - refreshToken
+      properties:
+        refreshToken:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        email:
+          type: string
+          format: email
+          example: user@example.com
+        role:
+          type: string
+          enum: [GUEST, USER, ADMIN]
+          example: USER
+
+    ResponseMeta:
+      type: object
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+          example: 2026-04-09T15:00:00.000Z
+        requestId:
+          type: string
+          example: 550e8400-e29b-41d4-a716-446655440000
+
+    ErrorPayload:
+      type: object
+      properties:
+        statusCode:
+          type: integer
+          example: 400
+        message:
+          type: string
+          example: エラーメッセージ
+        messageId:
+          type: string
+          example: ERR_VAL_001
+        path:
+          type: string
+          example: /api/auth/login
+        timestamp:
+          type: string
+          format: date-time
+
+    # 成功時のTransform Interceptorラップモデル
+    SuccessResponse_User:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/User'
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    SuccessResponse_Message:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            message:
+              type: string
+              example: Successfully logged out.
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    SuccessResponse_AuthToken:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            user:
+              $ref: '#/components/schemas/User'
+              description: ログイン/登録時のみ含まれる。ゲスト時はダミー。
+            features:
+              type: array
+              items:
+                type: string
+              example: ["FEATURE_A", "FEATURE_B"]
+            accessToken:
+              type: string
+            refreshToken:
+              type: string
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    SuccessResponse_Verify:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            userId:
+              type: integer
+              example: 1
+            role:
+              type: string
+              example: USER
+            features:
+              type: array
+              items:
+                type: string
+              example: ["FEATURE_A", "FEATURE_B"]
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+  responses:
+    ValidationError:
+      description: 入力値バリデーションエラー
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorPayload'
+            example:
+              statusCode: 400
+              message: バリデーションに失敗しました
+              messageId: ERR_VAL_001
+              path: /api/auth/register
+              timestamp: 2026-04-09T15:00:00.000Z
+
+    UnauthorizedError:
+      description: クレデンシャル・認証エラー
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorPayload'
+            example:
+              statusCode: 401
+              message: 無効な認証情報です
+              messageId: ERR_AUTH_001
+              path: /api/auth/login
+              timestamp: 2026-04-09T15:00:00.000Z
+
+    TokenExpiredError:
+      description: アクセストークン期限切れエラー
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorPayload'
+            example:
+              statusCode: 401
+              message: JWT有効期限切れ
+              messageId: ERR_AUTH_002
+              path: /api/auth/verify
+              timestamp: 2026-04-09T15:00:00.000Z
